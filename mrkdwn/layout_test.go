@@ -73,3 +73,44 @@ func TestEntities(t *testing.T) {
 		t.Fatalf("MapEntities = %q", out)
 	}
 }
+
+// A plan is found past a one-line fence, and never inside an open one: a ~~~
+// line, or a shorter run of backticks, does not close a ``` block. As in
+// RichText, code may start on the opening line and text may follow the close.
+func TestPlanAndFences(t *testing.T) {
+	plan := "Plan\n[x] a\n[ ] b"
+	for in, want := range map[string]string{
+		"```echo `date`\n" + plan + "\n```":   "section",
+		"```echo `date`\nmake\n```\n" + plan:  "section,plan",
+		"```\nmake\n``` then\n" + plan:        "section,plan",
+		"Run it\n```make```\n" + plan:         "section,plan",
+		"```\nmake\n```\n" + plan:             "section,plan",
+		"```\n~~~\n" + plan + "\n```":         "section",
+		"````\n```\n" + plan + "\n````":       "section",
+		"~~~\n```\n" + plan + "\n```\n~~~":    "section",
+		"```go\n" + plan + "\n```\n\n" + plan: "section,plan",
+	} {
+		var types []string
+		for _, b := range Blocks(in, false) {
+			types = append(types, b.(map[string]any)["type"].(string))
+		}
+		if got := strings.Join(types, ","); got != want {
+			t.Errorf("%q: %s, want %s", in, got, want)
+		}
+	}
+}
+
+// Tables follow the same fences.
+func TestTableAndFences(t *testing.T) {
+	table := "| a | b |\n|---|---|\n| 1 | 2 |"
+	for in, want := range map[string]bool{
+		"```echo `date`\n" + table + "\n```": false,
+		"```\nmake\n``` then\n" + table:      true,
+		"```make```\n" + table:               true,
+		"~~~\n" + table + "\n~~~":            false,
+	} {
+		if _, got, _ := cutTable(in); (got != nil) != want {
+			t.Errorf("%q: table drawn %v, want %v", in, got != nil, want)
+		}
+	}
+}

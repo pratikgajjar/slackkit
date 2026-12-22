@@ -223,7 +223,7 @@ func (c *Client) Call(ctx context.Context, method string, form url.Values) (*Res
 // trying again is safe, and the error wraps ErrNotSent unless it is the
 // Signer's or ctx's own. Slack did not process a call it answered 429, so
 // that one is sent again: four tries in all, whatever WithRateLimitTries
-// says.
+// says, and then the error wraps ErrRateLimited too.
 func (c *Client) CallOnce(ctx context.Context, method string, form url.Values) (resp *Response, sent bool, err error) {
 	var refused []Identity
 	for attempt := 1; ; attempt++ {
@@ -243,9 +243,11 @@ func (c *Client) CallOnce(ctx context.Context, method string, form url.Values) (
 		if got.StatusCode == http.StatusTooManyRequests {
 			got.Body.Close()
 			if attempt >= maxRateLimitTries {
-				return nil, false, fmt.Errorf("slack %s: %w: ratelimited %d times, not processed", method, ErrNotSent, attempt)
+				return nil, false, fmt.Errorf("slack %s: %w: %w after %d tries", method, ErrNotSent, ErrRateLimited, attempt)
 			}
-			if err := c.sleep(ctx, time.Duration(retryAfter(got))*time.Second); err != nil {
+			wait := retryAfter(got)
+			c.log.Warn("slack.rate_limited", "method", method, "waitS", wait, "attempt", attempt)
+			if err := c.sleep(ctx, time.Duration(wait)*time.Second); err != nil {
 				return nil, false, err
 			}
 			continue

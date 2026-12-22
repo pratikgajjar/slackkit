@@ -119,13 +119,10 @@ const maxPlanSteps = 50
 // as that step's result. Steps inside a code fence stay text.
 func cutPlan(text string) (string, map[string]any, string) {
 	lines := strings.Split(text, "\n")
-	fenced := false
+	var code fence
 	for i := 1; i+1 < len(lines); i++ {
-		if ch, _, _ := fenceMarker(lines[i-1]); ch != 0 {
-			fenced = !fenced
-		}
 		title := strings.TrimSpace(lines[i-1])
-		if ch, _, _ := fenceMarker(title); fenced || ch != 0 || title == "" || planStep.MatchString(title) || !planStep.MatchString(lines[i]) || !planStep.MatchString(lines[i+1]) {
+		if ch, _, _ := fenceMarker(title); code.holds(lines[i-1]) || ch != 0 || title == "" || planStep.MatchString(title) || !planStep.MatchString(lines[i]) || !planStep.MatchString(lines[i+1]) {
 			continue
 		}
 		end := i
@@ -195,21 +192,9 @@ var tableRule = regexp.MustCompile(`^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$`)
 // Slack table block. A table Slack cannot draw stays in the text.
 func cutTable(text string) (string, map[string]any, string) {
 	lines := strings.Split(text, "\n")
-	var fenceChar byte
-	var fenceLen int
+	var code fence
 	for i := 0; i+1 < len(lines); i++ {
-		if ch, n, rest := fenceMarker(lines[i]); ch != 0 {
-			if fenceChar == 0 {
-				if ch != '`' || !strings.ContainsRune(rest, '`') {
-					fenceChar, fenceLen = ch, n
-					continue
-				}
-			} else if ch == fenceChar && n >= fenceLen && strings.TrimSpace(rest) == "" {
-				fenceChar, fenceLen = 0, 0
-				continue
-			}
-		}
-		if fenceChar != 0 {
+		if code.holds(lines[i]) {
 			continue
 		}
 		if rule := strings.TrimSpace(lines[i+1]); !isRow(lines[i]) || !strings.Contains(rule, "|") || !tableRule.MatchString(rule) {
@@ -245,6 +230,30 @@ func cutTable(text string) (string, map[string]any, string) {
 		return strings.Join(lines[:i], "\n"), map[string]any{"type": "table", "rows": grid}, strings.Join(lines[end:], "\n")
 	}
 	return text, nil, ""
+}
+
+// fence is the code fence open at a line, its zero value none.
+type fence struct {
+	char byte
+	len  int
+}
+
+// holds reads the next line and reports whether it is part of a fenced code
+// block, its opening and closing lines included. As RichText reads them, code
+// may start on the opening line, and the next run of the fence's character at
+// least as long closes it, whatever follows; on the same line, it opened none.
+func (f *fence) holds(line string) bool {
+	ch, n, rest := fenceMarker(line)
+	switch {
+	case f.char == 0:
+		if ch == 0 || strings.Contains(rest, strings.Repeat(string(ch), n)) {
+			return false
+		}
+		*f = fence{ch, n}
+	case strings.Contains(line, strings.Repeat(string(f.char), f.len)):
+		*f = fence{}
+	}
+	return true
 }
 
 func fenceMarker(line string) (byte, int, string) {

@@ -148,7 +148,9 @@ tested each row against slack-go v0.36.0:
   a warning to `WithLogger`'s logger.
 - The deaf-socket check runs only when the whole socket is silent: a
   message or reaction anywhere restarts its timer. It compares Slack's
-  time with your clock, so it can also reconnect once for nothing.
+  time with your clock, so it can also reconnect once for nothing, and a
+  clock ahead of Slack's hides a message missed just after the last event
+  until one newer than that clock's time arrives.
 - Frames are handled one at a time, and pongs are read between them. A
   `Frame` that runs past the pong timeout (15 s) can lose its
   connection: hand slow work to your own goroutine or queue.
