@@ -239,17 +239,18 @@ type fence struct {
 }
 
 // holds reads the next line and reports whether it is part of a fenced code
-// block, its opening and closing lines included. A fence closes on a line of
-// its own character, at least as long; ```x``` on one line opens none.
+// block, its opening and closing lines included. As RichText reads them, code
+// may start on the opening line, and the next run of the fence's character at
+// least as long closes it, whatever follows; on the same line, it opened none.
 func (f *fence) holds(line string) bool {
 	ch, n, rest := fenceMarker(line)
 	switch {
 	case f.char == 0:
-		if ch == 0 || ch == '`' && strings.ContainsRune(rest, '`') {
+		if ch == 0 || strings.Contains(rest, strings.Repeat(string(ch), n)) {
 			return false
 		}
 		*f = fence{ch, n}
-	case ch == f.char && n >= f.len && strings.TrimSpace(rest) == "":
+	case strings.Contains(line, strings.Repeat(string(f.char), f.len)):
 		*f = fence{}
 	}
 	return true
