@@ -243,9 +243,11 @@ func (c *Client) CallOnce(ctx context.Context, method string, form url.Values) (
 		if got.StatusCode == http.StatusTooManyRequests {
 			got.Body.Close()
 			if attempt >= maxRateLimitTries {
-				return nil, false, fmt.Errorf("slack %s: %w: ratelimited %d times, not processed", method, ErrNotSent, attempt)
+				return nil, false, fmt.Errorf("slack %s: %w: %w after %d tries", method, ErrNotSent, ErrRateLimited, attempt)
 			}
-			if err := c.sleep(ctx, time.Duration(retryAfter(got))*time.Second); err != nil {
+			wait := retryAfter(got)
+			c.log.Warn("slack.rate_limited", "method", method, "waitS", wait, "attempt", attempt)
+			if err := c.sleep(ctx, time.Duration(wait)*time.Second); err != nil {
 				return nil, false, err
 			}
 			continue

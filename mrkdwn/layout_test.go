@@ -73,3 +73,25 @@ func TestEntities(t *testing.T) {
 		t.Fatalf("MapEntities = %q", out)
 	}
 }
+
+// A plan is found past a one-line fence, and never inside an open one: a ~~~
+// line, or a shorter run of backticks, does not close a ``` block.
+func TestPlanAndFences(t *testing.T) {
+	plan := "Plan\n[x] a\n[ ] b"
+	for in, want := range map[string]string{
+		"Run it\n```make```\n" + plan:         "section,plan",
+		"```\nmake\n```\n" + plan:             "section,plan",
+		"```\n~~~\n" + plan + "\n```":         "section",
+		"````\n```\n" + plan + "\n````":       "section",
+		"~~~\n```\n" + plan + "\n```\n~~~":    "section",
+		"```go\n" + plan + "\n```\n\n" + plan: "section,plan",
+	} {
+		var types []string
+		for _, b := range Blocks(in, false) {
+			types = append(types, b.(map[string]any)["type"].(string))
+		}
+		if got := strings.Join(types, ","); got != want {
+			t.Errorf("%q: %s, want %s", in, got, want)
+		}
+	}
+}

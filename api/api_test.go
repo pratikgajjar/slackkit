@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -66,6 +67,22 @@ func TestRateLimitWaitsRetryAfterCapped(t *testing.T) {
 	}
 	if n := len(s.Posts()); n != 1 {
 		t.Fatalf("%d posts, want 1", n)
+	}
+}
+
+// CallOnce logs each rate-limit wait, as Call does, and says why it gave up.
+func TestCallOnceRateLimited(t *testing.T) {
+	var out strings.Builder
+	s, c, waits := fake(t, api.WithLogger(slog.New(slog.NewTextHandler(&out, nil))))
+	for range 4 {
+		s.ReplyNext("chat.postMessage", http.StatusTooManyRequests, nil, map[string]any{"ok": false})
+	}
+	_, sent, err := c.CallOnce(context.Background(), "chat.postMessage", post("hi"))
+	if sent || !errors.Is(err, api.ErrNotSent) || !errors.Is(err, api.ErrRateLimited) {
+		t.Fatalf("sent %v err %v, want ErrNotSent and ErrRateLimited", sent, err)
+	}
+	if n := strings.Count(out.String(), "slack.rate_limited"); n != 3 || len(*waits) != 3 {
+		t.Fatalf("%d waits logged of %d, want 3 of 3", n, len(*waits))
 	}
 }
 
