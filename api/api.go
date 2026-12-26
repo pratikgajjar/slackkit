@@ -172,7 +172,7 @@ func rateLimitTries(ctx context.Context) int {
 }
 
 // Call makes a call that is safe to repeat (a read, an idempotent write):
-// a network error is tried up to three times, a 429 waits out Retry-After,
+// a network error or a 5xx is tried up to three times, a 429 waits out Retry-After,
 // and a try the Signer reports refused is signed again. Slack's own refusal
 // (ok false) is an answer, not an error.
 func (c *Client) Call(ctx context.Context, method string, form url.Values) (*Response, error) {
@@ -184,6 +184,10 @@ func (c *Client) Call(ctx context.Context, method string, form url.Values) (*Res
 		}
 		c.onRequest(method)
 		resp, err := c.http.Do(req)
+		if err == nil && resp.StatusCode >= http.StatusInternalServerError {
+			resp.Body.Close()
+			err = errors.New(resp.Status)
+		}
 		if err != nil {
 			if attempt >= maxNetworkTries || ctx.Err() != nil {
 				return nil, fmt.Errorf("slack %s: %w", method, err)

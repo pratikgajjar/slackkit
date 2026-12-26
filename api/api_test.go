@@ -248,3 +248,26 @@ func TestPagesGone(t *testing.T) {
 		t.Fatalf("err %v, want ErrGone", err)
 	}
 }
+
+// Slack's own failure is as brief as a dropped connection: a mark it answered
+// 500 once was never put up.
+func TestServerErrorTriedAgain(t *testing.T) {
+	s, c, waited := fake(t)
+	for range 2 {
+		s.ReplyNext("reactions.add", 503, nil, map[string]any{})
+	}
+	s.Method("reactions.add", func(url.Values) map[string]any { return map[string]any{"ok": true} })
+	if got, err := c.Call(context.Background(), "reactions.add", nil); err != nil || !got.OK || len(*waited) != 2 {
+		t.Fatalf("%+v, %v, waited %v: want it on the third try", got, err, *waited)
+	}
+	for range 3 {
+		s.ReplyNext("reactions.add", 503, nil, map[string]any{})
+	}
+	if _, err := c.Call(context.Background(), "reactions.add", nil); err == nil {
+		t.Fatal("three 503s read as an answer")
+	}
+	s.ReplyNext("chat.postMessage", 503, nil, map[string]any{})
+	if _, _, _ = c.CallOnce(context.Background(), "chat.postMessage", nil); len(s.Calls("chat.postMessage")) != 1 {
+		t.Fatal("a post Slack failed was sent twice")
+	}
+}
