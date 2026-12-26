@@ -209,8 +209,12 @@ func TestMethodAndFrameHooks(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, raw, err := conn.Read(ctx)
-	if err != nil || !strings.HasPrefix(string(raw), `{"channel":"CGENERAL"`) {
-		t.Fatalf("frame %s, %v: want the bare event", raw, err)
+	if err != nil || !strings.HasPrefix(string(raw), `{"blocks":[{"elements":[{"elements":[{"text":"raw","type":"text"}],"type":"rich_text_section"}],"type":"rich_text"}],"channel":"CGENERAL","client_msg_id":`) {
+		t.Fatalf("frame %s, %v: want the bare event, as typed", raw, err)
+	}
+	s.Send("CGENERAL", "", "UPERSON", "raw")
+	if _, raw, err = conn.Read(ctx); err != nil || !strings.HasPrefix(string(raw), `{"channel":"CGENERAL","event_ts"`) || len(s.Posts()) > 0 {
+		t.Fatalf("frame %s, %v: want one nobody typed", raw, err)
 	}
 }
 

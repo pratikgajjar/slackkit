@@ -66,7 +66,10 @@ type Message struct {
 	// API marks a message written through the Web API (chat.postMessage or
 	// a file upload); a message posted with Post, Reply and the like has it
 	// false.
-	API       bool
+	API bool
+	// Typed marks words a person typed in a Slack client: only those carry a
+	// client_msg_id, and Slack lays them out as rich_text.
+	Typed     bool
 	Reactions []Reaction
 	// ParentUser is the thread parent's author on a reply, as Slack sends
 	// it in parent_user_id.
@@ -293,10 +296,21 @@ func (s *Server) PostDescribed(channel, thread, user, text string, files ...map[
 // Post writes a top-level message as user and delivers it on the socket.
 func (s *Server) Post(channel, user, text string) string { return s.Reply(channel, "", user, text) }
 
-// Reply writes a message in a thread (thread "" means top level) as user.
+// Reply writes a message in a thread (thread "" means top level) as user
+// types it.
 func (s *Server) Reply(channel, thread, user, text string) string {
+	return s.write(&Message{Channel: channel, ThreadTS: thread, User: user, Text: text, Typed: true})
+}
+
+// Send is Reply as a program with user's token writes it, elsewhere than
+// through this server: nobody typed it, and Posts leaves it out.
+func (s *Server) Send(channel, thread, user, text string) string {
+	return s.write(&Message{Channel: channel, ThreadTS: thread, User: user, Text: text})
+}
+
+func (s *Server) write(m *Message) string {
 	s.mu.Lock()
-	m := s.add(&Message{Channel: channel, ThreadTS: thread, User: user, Text: text})
+	m = s.add(m)
 	ev := messageEvent(m)
 	s.mu.Unlock()
 	s.broadcast(ev)
@@ -338,7 +352,7 @@ func (s *Server) Delete(channel, ts string) {
 func (s *Server) ReplyMissed(channel, thread, user, text string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.add(&Message{Channel: channel, ThreadTS: thread, User: user, Text: text}).TS
+	return s.add(&Message{Channel: channel, ThreadTS: thread, User: user, Text: text, Typed: true}).TS
 }
 
 // PostAt posts a top-level message with a ts in the past, as a message the
@@ -347,7 +361,7 @@ func (s *Server) ReplyMissed(channel, thread, user, text string) string {
 func (s *Server) PostAt(channel, user, text string, at time.Time) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m := &Message{Channel: channel, User: user, Text: text, TS: fmt.Sprintf("%d.%06d", at.Unix(), at.Nanosecond()/1000)}
+	m := &Message{Channel: channel, User: user, Text: text, Typed: true, TS: fmt.Sprintf("%d.%06d", at.Unix(), at.Nanosecond()/1000)}
 	// Older than everything: keep history ordered by inserting at the front.
 	s.messages[channel] = append([]*Message{m}, s.messages[channel]...)
 	return m.TS
@@ -1158,6 +1172,13 @@ func messageJSON(m *Message) obj {
 	}
 	if m.ParentUser != "" {
 		out["parent_user_id"] = m.ParentUser
+	}
+	if m.Typed {
+		out["client_msg_id"] = "typed-" + m.TS
+		if m.Blocks == "" {
+			text := obj{"type": "rich_text_section", "elements": []obj{{"type": "text", "text": m.Text}}}
+			out["blocks"] = []obj{{"type": "rich_text", "elements": []obj{text}}}
+		}
 	}
 	if m.Blocks != "" {
 		var blocks []any
