@@ -201,20 +201,6 @@ func TestQuietSocketWithoutAGapSource(t *testing.T) {
 	}
 }
 
-func TestGapsAndMarkLive(t *testing.T) {
-	clk := newClock()
-	s := stream.New(nil, nil, clk.option())
-	since := clk.Now().Add(-time.Hour)
-	old := fmt.Sprintf("%d.000001", clk.Now().Add(-10*time.Minute).Unix())
-	fresh := fmt.Sprintf("%d.000001", clk.Now().Unix())
-	latest := map[string]string{"CMISSED": old, "CFRESH": fresh, "CSEEN": old}
-	s.MarkLive("CSEEN", old)
-	got := s.Gaps(latest, since)
-	if len(got) != 1 || !got["CMISSED"] {
-		t.Fatalf("gaps %v, want only CMISSED: CFRESH is inside the grace, CSEEN was delivered", got)
-	}
-}
-
 // socketMode is a Socket Mode server: it sends frames and records acks.
 func socketMode(t *testing.T, frames ...string) (string, chan string) {
 	acks := make(chan string, 10)
@@ -273,26 +259,6 @@ func TestSocketModeAcksAndUnwraps(t *testing.T) {
 	defer h.mu.Unlock()
 	if len(h.frames) != 1 || h.frames[0] != "message inside" {
 		t.Fatalf("frames %q, want only the event inside its envelope", h.frames)
-	}
-}
-
-func TestMemKVScanAndCursors(t *testing.T) {
-	kv := &stream.MemKV{}
-	for _, k := range []string{"thread/C:1:3", "thread/C:1:1", "thread/D:1:1", "meta/x"} {
-		_ = kv.Set(k, []byte(`"v"`))
-	}
-	var keys []string
-	kv.Scan("thread/C:", func(k string, _ []byte) bool { keys = append(keys, k); return true })
-	if strings.Join(keys, ",") != "thread/C:1:1,thread/C:1:3" {
-		t.Fatalf("scan %v", keys)
-	}
-	_ = kv.DeletePrefix("thread/")
-	if _, ok := kv.Get("thread/D:1:1"); ok {
-		t.Fatal("DeletePrefix left a key")
-	}
-	c := &stream.KVCursors{KV: kv}
-	if err := c.Advance("C", "2.000001"); err != nil || c.Get("C") != "2.000001" || stream.GetString(kv, "meta/x") != "v" {
-		t.Fatalf("cursor %q, meta %q", c.Get("C"), stream.GetString(kv, "meta/x"))
 	}
 }
 

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -141,23 +142,26 @@ func until(f func() bool, d time.Duration) bool {
 	return f()
 }
 
-type msg struct {
-	TS, Text string
-	Thread   string `json:"thread_ts"`
-}
-
-// handler: catch up CGENERAL on each connection, hand on live messages.
+// handler hands on live messages, and on each connection what a search finds
+// that it has not heard.
 type handler struct {
 	c    *api.Client
-	cu   stream.CatchUp[msg]
+	from string
 	got  *seen
 	conn chan struct{}
 }
 
+// search lists what was written since the start. Slack gives search.messages
+// to a user's token only.
+func (h *handler) search(ctx context.Context, f func(stream.Found)) error {
+	return (&stream.Search{From: h.from}).Each(ctx, h.c, f)
+}
+
 func (h *handler) Connected(ctx context.Context, _ stream.Conn) (func(), error) {
-	_, err := h.cu.Conversation(ctx, "CGENERAL", "", false, func(m msg) error {
-		h.got.add(m.Text)
-		return h.cu.Handled("CGENERAL", m.TS, m.Thread, "")
+	err := h.search(ctx, func(m stream.Found) {
+		if !h.got.has(m.Text) {
+			h.got.add(m.Text)
+		}
 	})
 	select {
 	case h.conn <- struct{}{}:
@@ -166,26 +170,26 @@ func (h *handler) Connected(ctx context.Context, _ stream.Conn) (func(), error) 
 	return nil, err
 }
 
+// Latest tells the stream that messages came which its socket did not bring.
+func (h *handler) Latest(ctx context.Context) (map[string]string, error) {
+	latest := map[string]string{}
+	err := h.search(ctx, func(m stream.Found) { latest[m.Channel] = cmp.Or(latest[m.Channel], m.TS) })
+	return latest, err
+}
+
 func (h *handler) Frame(_ context.Context, raw []byte) error {
-	var ev struct {
-		Type, Channel, Text, TS, Subtype string
-		Thread                           string `json:"thread_ts"`
-	}
+	var ev struct{ Type, Text string }
 	_ = json.Unmarshal(raw, &ev)
 	if ev.Type == "message" {
 		h.got.add(ev.Text)
-		return h.cu.Handled(ev.Channel, ev.TS, ev.Thread, ev.Subtype)
 	}
 	return nil
 }
 func (h *handler) Disconnected(error, time.Duration) {}
 
 func runOurs(s *slacktest.Server, staleAfter time.Duration) (*seen, func()) {
-	c := ours(s)
 	got := &seen{m: map[string]int{}}
-	h := &handler{c: c, got: got, conn: make(chan struct{}, 1),
-		cu: stream.CatchUp[msg]{Cursors: &stream.KVCursors{KV: &stream.MemKV{}}, Now: time.Now,
-			History: stream.HistoryReader[msg](c)}}
+	h := &handler{c: ours(s), from: s.Post("CGENERAL", "UALICE", "heard before"), got: got, conn: make(chan struct{}, 1)}
 	dial := stream.DialerFunc(func(ctx context.Context) (stream.Conn, error) {
 		u, err := api.New(api.WithBaseURL(s.URL())).OpenSocket(ctx, ws.AppToken)
 		if err != nil {
@@ -193,8 +197,7 @@ func runOurs(s *slacktest.Server, staleAfter time.Duration) (*seen, func()) {
 		}
 		return stream.DialSocket(ctx, u)
 	})
-	st := stream.New(dial, stream.HistoryGaps(c, func() []string { return []string{"CGENERAL"} }),
-		stream.WithTimings(100*time.Millisecond, time.Second, staleAfter))
+	st := stream.New(dial, h, stream.WithTimings(100*time.Millisecond, time.Second, staleAfter))
 	ctx, cancel := context.WithCancel(context.Background())
 	go st.Run(ctx, h)
 	<-h.conn
@@ -240,7 +243,7 @@ func missed() {
 		{"4. message sent while the socket was down", true},
 		{"5. socket stays up but stops delivering", false},
 	} {
-		for _, who := range []string{"slackkit stream+CatchUp", "slack-go socketmode"} {
+		for _, who := range []string{"slackkit stream+Search", "slack-go socketmode"} {
 			s := slacktest.New(ws)
 			var got *seen
 			var stop func()

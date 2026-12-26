@@ -734,7 +734,7 @@ func (s *Server) call(method string, p url.Values) (obj, []obj) {
 		}
 		return obj{"ok": true, "channels": channels, "response_metadata": obj{"next_cursor": ""}}, nil
 	case "search.messages":
-		return obj{"ok": true, "messages": obj{"matches": []obj{}, "total": 0}}, nil
+		return s.search(p, nil), nil
 	case "assistant.search.context":
 		return obj{"ok": true, "results": obj{"messages": []obj{}}, "response_metadata": obj{"next_cursor": ""}}, nil
 	case "chat.getPermalink":
@@ -1290,6 +1290,56 @@ func copyMessage(m *Message) Message {
 		out.Reactions = append(out.Reactions, Reaction{Name: r.Name, Users: append([]string(nil), r.Users...), Count: r.Count})
 	}
 	return out
+}
+
+// Search answers search.messages over the messages shown reports, all when nil:
+// a Method can hide some, as Slack does before it has indexed them. It knows
+// words, after:<day> and before:<day>, and lists the newest first.
+func (s *Server) Search(params url.Values, shown func(Message) bool) map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.search(params, shown)
+}
+
+func (s *Server) search(p url.Values, shown func(Message) bool) obj {
+	lo, hi, words := "", "", []string{}
+	for _, w := range strings.Fields(p.Get("query")) {
+		if day, ok := strings.CutPrefix(w, "after:"); ok {
+			lo = day
+		} else if day, ok := strings.CutPrefix(w, "before:"); ok {
+			hi = day
+		} else {
+			words = append(words, strings.ToLower(w))
+		}
+	}
+	var hits []*Message
+	for _, channel := range s.messages {
+		for _, m := range channel {
+			sec, _ := strconv.ParseFloat(m.TS, 64)
+			day, text := time.Unix(int64(sec), 0).UTC().Format(time.DateOnly), strings.ToLower(m.Text)
+			if m.Deleted || day <= lo || hi != "" && day >= hi || shown != nil && !shown(copyMessage(m)) ||
+				slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) }) {
+				continue
+			}
+			hits = append(hits, m)
+		}
+	}
+	slices.SortFunc(hits, func(a, b *Message) int { return strings.Compare(b.TS, a.TS) })
+	size, _ := strconv.Atoi(p.Get("count"))
+	size = min(cmp.Or(max(size, 0), 20), 100)
+	page, _ := strconv.Atoi(p.Get("page"))
+	page = max(page, 1)
+	matches := []obj{}
+	if at := (page - 1) * size; page <= 100 && at < len(hits) { // Slack shows no page past the 100th
+		for _, m := range hits[at:min(at+size, len(hits))] {
+			link := s.permalink(m.Channel, m.TS)
+			if m.ThreadTS != "" {
+				link += "?thread_ts=" + m.ThreadTS
+			}
+			matches = append(matches, obj{"ts": m.TS, "user": m.User, "text": m.Text, "permalink": link, "channel": obj{"id": m.Channel}})
+		}
+	}
+	return obj{"ok": true, "messages": obj{"total": len(hits), "paging": obj{"count": size, "page": page, "pages": (len(hits) + size - 1) / size}, "matches": matches}}
 }
 
 func (s *Server) permalink(channel, ts string) string {
