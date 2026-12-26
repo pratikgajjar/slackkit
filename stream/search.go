@@ -82,10 +82,10 @@ func (s *Search) Each(ctx context.Context, c *api.Client, f func(Found)) error {
 			f(one)
 		}
 		if s.pages = found.Messages.Paging.Pages; s.page == searchPages && s.page < s.pages {
-			// Go on from the day it got to.
+			// Go on from the day it got to, and the one after: its zone is not known.
 			next := "after:" + day(s.From, -36*time.Hour) + " before:" + day(s.last, 48*time.Hour)
 			if next == s.query {
-				return errors.New("search.messages: a day holds more than Slack shows")
+				return errors.New("search.messages: two days hold more than Slack shows")
 			}
 			s.query, s.page = next, 0
 		}

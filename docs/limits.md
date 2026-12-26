@@ -11,8 +11,8 @@
   each `Search` some time before the last one; we use an hour, and a day
   every half hour.
 - Slack ends a search at 100 pages of 100. `Search` goes on from the day it
-  got to; one day with more than 10,000 messages is an error, not a short
-  list.
+  got to; two days running with more than 10,000 messages between them are an
+  error, not a short list.
 - `Found.Text` is empty for a post an app laid out in blocks. Read the
   message for the whole of it, reactions and edits.
 - `stream` hands on Events API events and button clicks (`WithClicks`).
