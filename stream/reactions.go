@@ -58,10 +58,10 @@ const reactionSeed = "meta/reactionSeed:"
 // Seed is when a conversation's reactions were first read, "" before. A
 // message from before it that was never recorded never fires: its
 // reactions are old.
-func (r *Reactions) Seed(conv string) string { return GetString(r.kv, reactionSeed+conv) }
+func (r *Reactions) Seed(conv string) string { return getString(r.kv, reactionSeed+conv) }
 
 // SetSeed records a conversation's first read.
-func (r *Reactions) SetSeed(conv, ts string) error { return SetString(r.kv, reactionSeed+conv, ts) }
+func (r *Reactions) SetSeed(conv, ts string) error { return setString(r.kv, reactionSeed+conv, ts) }
 
 // Record reads one message's record; an unreadable one is absent.
 func (r *Reactions) Record(conv, ts string) (ReactionRecord, bool) {

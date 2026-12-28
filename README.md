@@ -11,7 +11,7 @@ slackkit is three small Go packages for exactly that:
 | Package | What it does |
 |---|---|
 | `api` | `CallOnce` posts at most once and says whether a failed post may have gone out |
-| `stream` | Reconnects, notices a silent socket, and replays what you missed |
+| `stream` | Reconnects, notices a silent socket, and finds what you missed with one search |
 | `slacktest` | A fake Slack that loses answers, drops sockets and hides messages when you ask |
 
 A fourth, `mrkdwn`, turns Slack text into Block Kit.

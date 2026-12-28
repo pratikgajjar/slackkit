@@ -15,9 +15,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"maps"
 	"strconv"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,10 +24,6 @@ import (
 
 // MaxFrameBytes is the largest frame read from a socket.
 const MaxFrameBytes = 4 << 20
-
-// SweepGrace is how old a message must be before Gaps, which a caller's
-// periodic sweep over history asks, counts it as missed by the socket: a frame can trail the gap source by a moment.
-const SweepGrace = 30 * time.Second
 
 // Conn is one open connection.
 type Conn struct {
@@ -112,13 +106,6 @@ type Stream struct {
 	// lastFrame is when the socket last delivered a message or reaction, or
 	// the last baseline reset, in epoch milliseconds.
 	lastFrame atomic.Int64
-	// stallCounts is the manifest the latest catch-up covered: a fresh
-	// socket must not reconnect for a change its predecessor recovered.
-	stallMu     sync.Mutex
-	stallCounts map[string]string
-	// live is the newest message ts the socket delivered per conversation.
-	liveMu sync.Mutex
-	live   map[string]string
 }
 
 // Option configures a Stream.
@@ -206,7 +193,7 @@ func (s *Stream) connectOnce(ctx context.Context, h Handler, connected func()) e
 		return err
 	}
 	defer conn.CloseNow()
-	s.Recovered(nil)
+	s.noteFrame(s.now()) // a fresh socket gets a full stale-after time
 	stop, err := h.Connected(ctx, conn)
 	if stop != nil {
 		defer stop()
@@ -237,11 +224,7 @@ func (s *Stream) read(ctx context.Context, conn Conn, h Handler) error {
 				continue
 			}
 		}
-		var head struct {
-			Type, TS, Subtype string
-			ThreadTS          string          `json:"thread_ts"`
-			Channel           json.RawMessage // an id, or an object on some events
-		}
+		var head struct{ Type string }
 		if json.Unmarshal(raw, &head) != nil || head.Type == "" {
 			continue
 		}
@@ -250,13 +233,6 @@ func (s *Stream) read(ctx context.Context, conn Conn, h Handler) error {
 		switch head.Type {
 		case "message", "reaction_added", "reaction_removed":
 			s.noteFrame(s.now())
-		}
-		// Gaps compares the live mark with the newest top-level message, so
-		// a reply or an edit must not move it past a post the socket dropped.
-		if head.Type == "message" && Listed(head.TS, head.ThreadTS, head.Subtype) {
-			var channel string
-			_ = json.Unmarshal(head.Channel, &channel)
-			s.MarkLive(channel, head.TS)
 		}
 		if err := h.Frame(ctx, raw); err != nil {
 			return err
@@ -332,8 +308,7 @@ func (s *Stream) heartbeat(ctx context.Context, conn Conn) {
 		case <-ctx.Done():
 			return
 		case <-tick:
-			// Pongs prove the transport, not delivery. Only changes beyond the
-			// recovered baseline justify another reconnect.
+			// Pongs prove the transport, not delivery.
 			if s.gaps != nil && s.stalledFor() > s.staleAfter && s.missedSomething(ctx) {
 				s.log.Warn("stream.stalled", "quietFor", s.stalledFor().Round(time.Second).String(),
 					"note", "workspace moved but the socket delivered nothing; reconnecting")
@@ -361,63 +336,16 @@ func (s *Stream) missedSomething(ctx context.Context) bool {
 		s.log.Warn("stream.gap_check_failed", "error", err)
 		return false
 	}
-	s.stallMu.Lock()
-	defer s.stallMu.Unlock()
-	// A catch-up can finish while the call is in flight: its grace period
-	// and snapshot win over this older check.
-	if s.stalledFor() <= s.staleAfter {
+	if s.stalledFor() <= s.staleAfter { // it delivered while the call was in flight
 		return false
 	}
 	heard := strconv.FormatFloat(float64(s.lastFrame.Load())/1000, 'f', 3, 64)
-	for channel, ts := range latest {
-		if After(ts, heard) && After(ts, s.stallCounts[channel]) {
+	for _, ts := range latest {
+		if After(ts, heard) {
 			return true
 		}
 	}
 	return false
-}
-
-// Recovered grants the socket a full stale-after time after a catch-up that
-// covered latest (the GapSource's answer read before it), and on connect
-// (nil) forgets the predecessor's.
-func (s *Stream) Recovered(latest map[string]string) {
-	s.stallMu.Lock()
-	defer s.stallMu.Unlock()
-	s.stallCounts = maps.Clone(latest)
-	s.noteFrame(s.now())
-}
-
-// MarkLive notes a message as delivered: the socket's own, or one
-// the caller read from history, so the same message is not a gap again.
-func (s *Stream) MarkLive(channel, ts string) {
-	if channel == "" || ts == "" {
-		return
-	}
-	s.liveMu.Lock()
-	defer s.liveMu.Unlock()
-	if s.live == nil {
-		s.live = map[string]string{}
-	}
-	if After(ts, s.live[channel]) {
-		s.live[channel] = ts
-	}
-}
-
-// Gaps lists the conversations whose newest message in latest is newer than
-// since and than anything the socket delivered there, and older than
-// SweepGrace: messages the socket missed.
-func (s *Stream) Gaps(latest map[string]string, since time.Time) map[string]bool {
-	floor := fmt.Sprintf("%d.000000", since.Unix())
-	ceiling := fmt.Sprintf("%d.000000", s.now().Add(-SweepGrace).Unix())
-	s.liveMu.Lock()
-	defer s.liveMu.Unlock()
-	out := map[string]bool{}
-	for channel, ts := range latest {
-		if After(ts, floor) && !After(ts, ceiling) && After(ts, s.live[channel]) {
-			out[channel] = true
-		}
-	}
-	return out
 }
 
 // LastFrameAt is when the socket last delivered, or the baseline was reset,
