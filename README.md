@@ -6,6 +6,8 @@ Three things go wrong in a Slack bot, and tests rarely show them:
 - **A message never arrives.** The socket was down, or open and silent.
 - **You can't test either**, because real Slack won't fail on demand.
 
+![Terminal demo of slackkit CallOnce showing one post after a lost reply and a safe retry when the server is down](https://raw.githubusercontent.com/pratikgajjar/slackkit/main/assets/demo.gif)
+
 slackkit is three small Go packages for exactly that:
 
 | Package | What it does |
